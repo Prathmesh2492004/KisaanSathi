@@ -5,14 +5,23 @@ FastAPI server that exposes a /chat endpoint for the frontend to call.
 Run with: uvicorn app:app --reload
 """
 
+import logging
 import os
+import threading
+import time
+from collections import defaultdict, deque
+from typing import Literal
 
-from fastapi import FastAPI
+import openai
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from rag_engine import answer_question
 from farmer_profile import FarmerProfile
 from eligibility_engine import match_all_schemes
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("kisaansathi")
 
 app = FastAPI(title="Kisaan Sahayak API")
 
@@ -33,8 +42,55 @@ app.add_middleware(
 )
 
 
+# ---- Rate limiting -----------------------------------------------------------
+# /chat spends the free Groq quota, so limit how often it can be called:
+# per visitor, and in total (Groq's free tier allows ~30 requests a minute per
+# model, and each chat question can use two requests).
+
+PER_VISITOR_PER_MINUTE = int(os.getenv("CHAT_LIMIT_PER_VISITOR", "8"))
+TOTAL_PER_MINUTE = int(os.getenv("CHAT_LIMIT_TOTAL", "25"))
+
+_calls = defaultdict(deque)   # visitor -> timestamps of recent /chat calls
+_all_calls = deque()
+_lock = threading.Lock()
+
+
+def _visitor(request: Request):
+    # Render and Vercel put the real client address first in X-Forwarded-For.
+    forwarded = request.headers.get("x-forwarded-for", "")
+    return forwarded.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+
+
+def check_rate_limit(request: Request):
+    now = time.monotonic()
+    with _lock:
+        for q in (_all_calls, _calls[_visitor(request)]):
+            while q and now - q[0] > 60:
+                q.popleft()
+        if len(_calls[_visitor(request)]) >= PER_VISITOR_PER_MINUTE:
+            raise HTTPException(429, "You're asking very quickly. Please wait a minute and try again.")
+        if len(_all_calls) >= TOTAL_PER_MINUTE:
+            raise HTTPException(429, "Sahayak is busy right now. Please try again in a minute.")
+        _calls[_visitor(request)].append(now)
+        _all_calls.append(now)
+        # Forget visitors with no recent calls so the table doesn't grow forever.
+        if len(_calls) > 1000:
+            for key in [k for k, q in _calls.items() if not q]:
+                del _calls[key]
+
+
+# ---- Chat --------------------------------------------------------------------
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=4000)
+
+
 class ChatRequest(BaseModel):
-    question: str
+    question: str = Field(min_length=1, max_length=1000)
+    # Earlier messages in the conversation, oldest first. Optional, so older
+    # clients that send only {"question": ...} keep working.
+    history: list[ChatTurn] = Field(default_factory=list, max_length=20)
 
 
 class ChatResponse(BaseModel):
@@ -48,8 +104,22 @@ def health_check():
 
 
 @app.post("/chat", response_model=ChatResponse)
-def chat(request: ChatRequest):
-    result = answer_question(request.question)
+def chat(body: ChatRequest, request: Request):
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(422, "Please type a question.")
+    check_rate_limit(request)
+
+    try:
+        result = answer_question(question, [t.model_dump() for t in body.history])
+    except openai.RateLimitError:
+        log.warning("Groq rate limit reached")
+        raise HTTPException(503, "Sahayak is busy right now. Please try again in a minute.")
+    except Exception:
+        log.exception("Chat failed")
+        raise HTTPException(503, "Sahayak couldn't answer just now. Please try again in a moment.")
+
+    log.info("chat: %r -> search %r -> %s", question[:80], result["search_query"][:80], result["sources"])
     return ChatResponse(answer=result["answer"], sources=result["sources"])
 
 
