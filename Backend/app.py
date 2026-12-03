@@ -5,6 +5,8 @@ FastAPI server that exposes a /chat endpoint for the frontend to call.
 Run with: uvicorn app:app --reload
 """
 
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -14,11 +16,17 @@ from eligibility_engine import match_all_schemes
 
 app = FastAPI(title="Kisaan Sahayak API")
 
-# Allow the Vite dev server to call this API during development.
-# Add your deployed frontend URL here too once you host it.
+# Frontend origins allowed to call this API. Set ALLOWED_ORIGINS to a
+# comma-separated list in production, e.g. "https://kisaansathi.vercel.app".
+ALLOWED_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

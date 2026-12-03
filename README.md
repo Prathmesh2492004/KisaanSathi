@@ -93,6 +93,10 @@ cp .env.example .env            # VITE_API_URL=http://localhost:8000
 npm run dev                     # http://localhost:5173
 ```
 
+## Deploy
+
+The backend ships with a `Dockerfile` for Hugging Face Spaces and the frontend deploys to Vercel. See [DEPLOY.md](DEPLOY.md) for the step-by-step guide.
+
 ## Project structure
 
 ```
