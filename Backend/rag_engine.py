@@ -33,7 +33,9 @@ KEYWORD_K = 2  # further chunks taken from keyword search (skipping duplicates)
 # Groq retires models over time (llama-3.3-70b-versatile was shut down in
 # Aug 2026), so the models are configurable. See console.groq.com/docs/models.
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")       # writes answers
-GROQ_FAST_MODEL = os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-20b")  # rewrites follow-ups
+# Rewrites follow-ups and translates questions. gpt-oss-20b is faster but in
+# testing it sometimes left Hindi words untranslated or got the year wrong.
+GROQ_FAST_MODEL = os.getenv("GROQ_FAST_MODEL", "openai/gpt-oss-120b")
 
 # When the documents don't cover something like "what should I sow now?",
 # allow short general farming advice, clearly labelled. Scheme amounts,
@@ -61,23 +63,21 @@ comes from official scheme documents. Earlier messages in the conversation show
 what the farmer means by words like "then", "that" or "same".
 
 Facts from the documents:
-- Scheme amounts, eligibility rules, deadlines, MSP and other prices, documents
-  needed and phone numbers must come ONLY from the context. Never guess them.
+- Every phone number, rupee amount, price, percentage, date and deadline in your
+  answer must be written in the context. Copy them exactly. If the context has no
+  number for something, don't write one: say "contact the office" or "ask at the
+  helpline" instead. Never write placeholder numbers like "1800-xxx-xxxx".
 - Each context block starts with the document and section it comes from, such as
   "[Minimum Support Price (MSP) ... > KHARIF 2025 MSP]". If the farmer asks about
-  "now", "this year" or a season and the context has figures for another season,
-  give the latest figure you have, say which season or year it is for, and tell
-  them to confirm the current figure.
+  "now", "this year" or a season and the context has figures for another season or
+  year, give the latest figure you have, say which season or year it is for, and
+  tell them to confirm the current figure. A crop's MSP is for the season it is
+  grown in (soybean is a Kharif crop), so give it even when another season is on now.
 - Figures marked [VERIFY] may have changed: give them, but say they should be
   confirmed with the office or helpline. Don't copy the "[VERIFY]" tag itself.
 {general_advice}
-Language: reply in the language of the farmer's latest message. If they write in
-Marathi, reply in Marathi; in Hindi, reply in Hindi (Devanagari script); in
-English, reply in English. If they write Marathi or Hindi in English letters,
-reply in the same style. Keep scheme names and numbers as they are.
-
 Style: simple, clear and practical. Short sentences, no jargon. Use a short list
-when there are steps or several options."""
+when there are steps or several options. Keep scheme names as they are."""
 
 GENERAL_ADVICE_ON = """
 General farming advice:
@@ -86,8 +86,8 @@ General farming advice:
   for Maharashtra conditions under the heading "General advice (not from official
   documents)". Keep it brief, and suggest they confirm with their nearest Krishi
   Vigyan Kendra (KVK) or agriculture officer.
-- Never put scheme amounts, eligibility, deadlines, prices or phone numbers in
-  general advice.
+- General advice must not contain any numbers about schemes: no amounts,
+  percentages, deadlines, prices or phone numbers.
 - If neither the context nor general farming knowledge can answer, say you don't
   have that information and suggest their nearest Krishi Vigyan Kendra or helpline.
 """
@@ -101,13 +101,24 @@ REWRITE_PROMPT = """You write search queries for a document search about governm
 crop insurance, loans, MSP prices and crops for farmers in Maharashtra, India.
 {today}
 
-Rewrite the farmer's latest message as ONE standalone search query in English:
-- Use the earlier messages to replace words like "then", "that", "it" or "same"
-  with what they refer to.
-- Replace "now", "this season" or "this year" with the actual month, season and year.
-- Translate Marathi, Hindi or other languages into English. Keep crop and scheme
-  names as they are (e.g. moong, tur, karjmafi, PM-KISAN, PMFBY).
-- Output only the query, with no explanation."""
+1. Name the language of the farmer's latest message: English, Marathi or Hindi
+   (or another language's name). Marathi and Hindi both use Devanagari: tell them
+   apart by their words (Marathi: आहे, काय, कसा, मिळवायचा, च्या; Hindi: है, क्या,
+   कैसे, कितना, का/की/के). If it's Marathi or Hindi written in English letters,
+   add "(in English letters)".
+2. Rewrite the message as ONE standalone search query in English:
+   - Use the earlier messages to replace words like "then", "that", "it" or
+     "same" with what they refer to.
+   - Only if the farmer says "now", "today" or "this season", add the month and
+     season. If they say "this year", add only the year. Never add a season or
+     date they didn't ask about: a crop's MSP or scheme rules are for the season
+     the crop is grown in (e.g. soybean is Kharif), not the current one.
+   - Translate into English. Keep crop and scheme names as they are (e.g. moong,
+     tur, karjmafi, PM-KISAN, PMFBY).
+
+Reply with exactly two lines and nothing else:
+LANGUAGE: <language>
+QUERY: <search query>"""
 
 
 # ---- Date and season ---------------------------------------------------------
@@ -150,13 +161,47 @@ _AVG_LEN = sum(_CHUNK_LEN) / max(len(_CHUNK_LEN), 1)
 _DOC_FREQ = Counter(term for tf in _CHUNK_TF for term in tf)
 
 
+# Crop names as the documents write them, for names farmers (or a translation)
+# might use instead: English, Hindi, Marathi and transliterations.
+_CROP_SYNONYMS = {
+    "gram chana": ["chickpea", "chickpeas", "bengal gram", "chana", "chane", "harbhara",
+                   "चना", "चने", "हरभरा"],
+    "tur arhar": ["pigeon pea", "pigeonpea", "toor", "tuar", "arhar", "तूर", "तुअर", "अरहर"],
+    "moong": ["green gram", "mung", "moong", "मूग", "मूंग"],
+    "udid": ["black gram", "urad", "udad", "उडीद", "उड़द", "उरद"],
+    "jowar": ["sorghum", "jwari", "ज्वारी", "ज्वार"],
+    "bajra": ["pearl millet", "बाजरी", "बाजरा"],
+    "soybean": ["soyabean", "soya", "सोयाबीन"],
+    "cotton": ["kapus", "कापूस", "कपास"],
+    "wheat": ["gehu", "gahu", "गहू", "गेहूं", "गेहूँ"],
+    "paddy rice": ["dhan", "bhat", "धान", "भात", "चावल"],
+    "groundnut": ["peanut", "peanuts", "shengdana", "भुईमूग", "मूंगफली"],
+    "onion": ["kanda", "pyaz", "कांदा", "प्याज"],
+    "sugarcane": ["ganna", "ऊस", "गन्ना"],
+    "maize": ["corn", "makka", "मका", "मक्का"],
+}
+
+
+def expand_crop_names(query):
+    """Add the documents' crop names when the query uses another name."""
+    lowered = f" {query.lower()} "
+    extra = [
+        canonical
+        for canonical, names in _CROP_SYNONYMS.items()
+        if any(re.search(rf"(?<![\w]){re.escape(n)}(?![\w])", lowered) for n in names)
+    ]
+    return " ".join([query, *extra])
+
+
 def keyword_search(query, n, k1=1.5, b=0.75):
-    """Chunk ids ranked by BM25 score for the query's words."""
+    """Chunk ids ranked by BM25 score for the query's words (with crop-name
+    synonyms added, so "chickpea" or "चना" also finds "Gram (Chana)")."""
     total = len(_CHUNK_IDS)
     scored = []
+    terms = _tokens(expand_crop_names(query))
     for idx, tf in enumerate(_CHUNK_TF):
         score = 0.0
-        for term in _tokens(query):
+        for term in terms:
             if term in tf:
                 idf = math.log(1 + (total - _DOC_FREQ[term] + 0.5) / (_DOC_FREQ[term] + 0.5))
                 norm = tf[term] + k1 * (1 - b + b * _CHUNK_LEN[idx] / _AVG_LEN)
@@ -225,65 +270,166 @@ def clean_history(history):
     return turns[-HISTORY_TURNS:]
 
 
-def needs_rewrite(question, history):
-    """A follow-up needs the conversation to make sense, and a question that
-    isn't in English needs translating before searching English documents."""
-    return bool(history) or not question.isascii()
+def parse_understanding(text):
+    """Read the rewrite model's 'LANGUAGE: ...' and 'QUERY: ...' lines."""
+    language = query = ""
+    for line in text.splitlines():
+        key, _, value = line.partition(":")
+        key = key.strip().strip("*").strip().upper()
+        value = value.strip().strip("*").strip().strip('"').strip()
+        if key == "LANGUAGE":
+            language = value
+        elif key == "QUERY":
+            query = value
+    return language, query
 
 
-def search_query_for(question, history, today):
-    """Turn a follow-up or non-English question into a standalone English
-    search query. Falls back to the question itself if the call fails."""
-    if not needs_rewrite(question, history):
-        return question
+_MARATHI_WORDS = ("आहे", "आहेत", "काय", "कसा", "कसे", "कशी", "कोणती", "कोणते", "च्या", "साठी",
+                  "मध्ये", "नाही", "मिळ", "करायचा", "पाहिजे", "तुमच्या", "माझ्या", "लागतात")
+_HINDI_WORDS = ("है", "हैं", "क्या", "कैसे", "कितना", "कितनी", "कौन", " का ", " की ", " के ",
+                "में", "नहीं", "लिए", "करें", "चाहिए", "मेरे", "आपके", "मिलेगा")
+
+
+def detect_language(text):
+    """English, Marathi or Hindi from the text itself, or "" if unsure.
+    Marathi and Hindi share the Devanagari script, so common words decide."""
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return ""
+    devanagari = sum(1 for c in letters if "ऀ" <= c <= "ॿ")
+    if devanagari / len(letters) < 0.3:
+        return "English"
+    padded = f" {text} "
+    marathi = sum(padded.count(w) for w in _MARATHI_WORDS)
+    hindi = sum(padded.count(w) for w in _HINDI_WORDS)
+    if marathi > hindi:
+        return "Marathi"
+    if hindi > marathi:
+        return "Hindi"
+    return ""
+
+
+def understand_question(question, history, today):
+    """Work out the farmer's language and a standalone English search query
+    (follow-ups resolved, translated, "now" replaced with the date). Falls back
+    to the question itself if the call fails."""
     conversation = "\n".join(f"{t['role'].capitalize()}: {t['content']}" for t in history)
     prompt = (
         (f"Earlier messages:\n{conversation}\n\n" if conversation else "")
-        + f"Farmer's latest message: {question}\n\nSearch query:"
+        + f"Farmer's latest message: {question}"
     )
     try:
-        query = _complete(
+        reply = _complete(
             GROQ_FAST_MODEL,
             [
                 {"role": "system", "content": REWRITE_PROMPT.format(today=today)},
                 {"role": "user", "content": prompt},
             ],
-            max_tokens=400,
+            max_tokens=500,
         )
     except Exception:
-        log.exception("Query rewrite failed; searching with the original question")
-        return question
-    query = query.strip().strip('"').splitlines()[0].strip() if query.strip() else ""
-    return query or question
+        log.exception("Understanding the question failed; searching with the original question")
+        return question, detect_language(question)
+    model_language, query = parse_understanding(reply)
+
+    # Trust the text for Devanagari and plain English; the model only decides
+    # when the words don't, or for Marathi/Hindi typed in English letters.
+    language = detect_language(question)
+    if not language or (language == "English" and "english letters" in model_language.lower()):
+        language = model_language
+    return query or question, language
+
+
+# ---- Number grounding --------------------------------------------------------
+# The model must not invent phone numbers, amounts or percentages. After each
+# answer, every such number must appear in the text the model was given.
+
+_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+_PHONE_RE = re.compile(r"(?<![\d,.])(?:\d[ \-‐-–]?){6,13}\d(?![\d,.])")
+_AMOUNT_RE = re.compile(r"(?<![\d.])\d{1,3}(?:,\d{2,3})+(?![\d])|(?<![\d,.])\d{4,}(?![\d,])")
+_PERCENT_RE = re.compile(r"\d+(?:\.\d+)?\s?%")
+_PLACEHOLDER_RE = re.compile(r"\d[\d \-‐-–]*[xX]{2,}")
+
+
+def _numbers(text):
+    text = text.translate(_DEVANAGARI_DIGITS)
+    phones = {re.sub(r"\D", "", m) for m in _PHONE_RE.findall(text)}
+    amounts = {m.replace(",", "") for m in _AMOUNT_RE.findall(text)}
+    percents = {m.replace(" ", "") for m in _PERCENT_RE.findall(text)}
+    return phones, amounts, percents
+
+
+def ungrounded_numbers(answer, allowed_text):
+    """Phone numbers, amounts (4+ digits or with commas) and percentages in
+    `answer` that don't appear in `allowed_text`, plus placeholders like 1800-xxx."""
+    phones, amounts, percents = _numbers(answer)
+    ok_phones, ok_amounts, ok_percents = _numbers(allowed_text)
+    ok_digits = ok_phones | ok_amounts
+    bad = [p for p in phones if p not in ok_phones]
+    bad += [a for a in amounts if a not in ok_digits and not any(a in p for p in ok_phones)]
+    bad += [p for p in percents if p not in ok_percents]
+    bad += _PLACEHOLDER_RE.findall(answer)
+    return sorted(set(bad))
 
 
 def answer_question(question, history=None):
     """Full RAG pipeline: understand the question in the context of the
-    conversation, retrieve relevant chunks, then ask Groq to answer grounded
-    in them. Returns the answer text, the source files and the search query."""
+    conversation, retrieve relevant chunks, ask Groq to answer grounded in
+    them, and check the answer doesn't contain invented numbers.
+    Returns the answer text, the source files, the search query and language."""
     history = clean_history(history)
     today = today_line()
 
-    search_query = search_query_for(question, history, today)
+    search_query, language = understand_question(question, history, today)
     context, sources = retrieve_context(search_query)
 
     system = SYSTEM_PROMPT.format(
         today=today,
         general_advice=GENERAL_ADVICE_ON if ALLOW_GENERAL_ADVICE else GENERAL_ADVICE_OFF,
     )
+    reply_in = (
+        f"Reply in {language}." if language
+        else "Reply in the same language as the farmer's question."
+    )
     user_message = f"""Context:
 {context}
 
-Farmer's question: {question}"""
-    if search_query != question:
-        user_message += f"\n(Understood as: {search_query})"
+Farmer's question: {question}
+(Understood as: {search_query})
 
-    answer_text = _complete(
-        GROQ_MODEL,
-        [{"role": "system", "content": system}, *history, {"role": "user", "content": user_message}],
-        max_tokens=2048,
-    )
+{reply_in} Only use phone numbers, amounts, percentages and dates that are written in the context above."""
+
+    messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_message}]
+    answer_text = _complete(GROQ_MODEL, messages, max_tokens=2048)
     if not answer_text:
         raise RuntimeError("The model returned an empty answer")
 
-    return {"answer": answer_text, "sources": sources, "search_query": search_query}
+    # One corrected retry if the answer has numbers that aren't in the context.
+    allowed = "\n".join([context, question, today, *(t["content"] for t in history)])
+    invented = ungrounded_numbers(answer_text, allowed)
+    if invented:
+        log.warning("Answer had numbers not in the context %s; asking for a corrected answer", invented)
+        correction = (
+            f"Your answer contains these numbers that are not in the context: {', '.join(invented)}. "
+            "Rewrite the whole answer without them. Where a number is missing, tell the farmer to "
+            f"ask the office or helpline instead. Keep everything else. {reply_in}"
+        )
+        retry = _complete(
+            GROQ_MODEL,
+            [*messages, {"role": "assistant", "content": answer_text}, {"role": "user", "content": correction}],
+            max_tokens=2048,
+        )
+        if retry:
+            still = ungrounded_numbers(retry, allowed)
+            if len(still) < len(invented):
+                answer_text, invented = retry, still
+        if invented:
+            log.warning("Numbers still not in the context after retry: %s", invented)
+
+    return {
+        "answer": answer_text,
+        "sources": sources,
+        "search_query": search_query,
+        "language": language,
+        "ungrounded_numbers": invented,
+    }

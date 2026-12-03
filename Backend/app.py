@@ -45,10 +45,10 @@ app.add_middleware(
 # ---- Rate limiting -----------------------------------------------------------
 # /chat spends the free Groq quota, so limit how often it can be called:
 # per visitor, and in total (Groq's free tier allows ~30 requests a minute per
-# model, and each chat question can use two requests).
+# model, and each question uses two or three requests on the same model).
 
 PER_VISITOR_PER_MINUTE = int(os.getenv("CHAT_LIMIT_PER_VISITOR", "8"))
-TOTAL_PER_MINUTE = int(os.getenv("CHAT_LIMIT_TOTAL", "25"))
+TOTAL_PER_MINUTE = int(os.getenv("CHAT_LIMIT_TOTAL", "12"))
 
 _calls = defaultdict(deque)   # visitor -> timestamps of recent /chat calls
 _all_calls = deque()
