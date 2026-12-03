@@ -18,9 +18,7 @@ CHROMA_DB_DIR = os.path.join(os.path.dirname(__file__), "chroma_db")
 COLLECTION_NAME = "kisaan_schemes"
 TOP_K = 4  # number of chunks to retrieve per question
 
-_embedding_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
-    model_name="all-MiniLM-L6-v2"
-)
+_embedding_fn = embedding_functions.ONNXMiniLM_L6_V2()
 _client = chromadb.PersistentClient(path=CHROMA_DB_DIR)
 _collection = _client.get_collection(name=COLLECTION_NAME, embedding_function=_embedding_fn)
 

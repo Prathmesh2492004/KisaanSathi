@@ -29,7 +29,7 @@ Whether a farmer qualifies for a government scheme should be a **traceable yes/n
 
 ### The chat is grounded in real documents
 
-- `ingest.py` splits every document in `schemes/` into ~500-character chunks with 100 characters of overlap, breaking at paragraph boundaries, and stores their embeddings (sentence-transformers `all-MiniLM-L6-v2`) in a local ChromaDB collection.
+- `ingest.py` splits every document in `schemes/` into ~500-character chunks with 100 characters of overlap, breaking at paragraph boundaries, and stores their embeddings (`all-MiniLM-L6-v2`, ONNX build via ChromaDB, no PyTorch) in a local ChromaDB collection.
 - For each question, `rag_engine.py` retrieves the 4 most relevant chunks and asks LLaMA 3.3 70B (through Groq's OpenAI-compatible API) to answer **only from that context**. If the answer isn't there, the assistant says so and points the farmer to their nearest Krishi Vigyan Kendra or helpline instead of guessing.
 - Every answer comes back with the source files it was based on.
 
@@ -55,7 +55,7 @@ The chat's knowledge base also includes guidance on drought relief, loan restruc
 |---|---|
 | Frontend | React 19, Vite, hash-based routing (no router dependency) |
 | Backend | Python, FastAPI, Pydantic, Uvicorn |
-| Retrieval | ChromaDB (persistent, local), sentence-transformers `all-MiniLM-L6-v2` |
+| Retrieval | ChromaDB (persistent, local), `all-MiniLM-L6-v2` (ONNX) |
 | Generation | LLaMA 3.3 70B Versatile via the Groq API |
 
 ## API
@@ -95,7 +95,7 @@ npm run dev                     # http://localhost:5173
 
 ## Deploy
 
-The backend ships with a `Dockerfile` for Hugging Face Spaces and the frontend deploys to Vercel. See [DEPLOY.md](DEPLOY.md) for the step-by-step guide.
+The backend ships with a `Dockerfile` and a Render Blueprint (`render.yaml`), and the frontend deploys to Vercel. See [DEPLOY.md](DEPLOY.md) for the step-by-step guide.
 
 ## Project structure
 
