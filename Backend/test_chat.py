@@ -23,11 +23,21 @@ for month, expect in [(12, "Rabi season (sowing"), (7, "Kharif"), (3, "Zaid"), (
     assert expect in line, (month, line)
 print("today_line:", r.today_line(datetime(2026, 12, 4, tzinfo=r._IST)))
 
-# --- when to rewrite
-assert not r.needs_rewrite("What is the MSP for soybean?", [])
-assert r.needs_rewrite("what should i plant then?", [{"role": "user", "content": "x"}])
-assert r.needs_rewrite("पीक विमा कसा मिळवायचा?", [])
-print("needs_rewrite: ok")
+# --- parsing the understanding step
+assert r.parse_understanding("LANGUAGE: Hindi\nQUERY: soybean MSP") == ("Hindi", "soybean MSP")
+assert r.parse_understanding("**LANGUAGE:** Marathi\n**QUERY:** \"crop insurance\"") == ("Marathi", "crop insurance")
+assert r.parse_understanding("no labels here") == ("", "")
+print("parse_understanding: ok")
+
+# --- number grounding
+ctx = "Kisan Call Centre 1800-180-1551. PM-KISAN Rs. 6,000 per year. Rabi premium 1.5% of sum insured. Deadline 31 December 2025."
+assert r.ungrounded_numbers("Call 1800‑180‑1551, get ₹6,000, pay 1.5% by 31 December 2025", ctx) == []
+assert r.ungrounded_numbers("Call the helpline 1800-180-1800", ctx) == ["18001801800"]
+assert r.ungrounded_numbers("PMFBY helpline 1912", ctx) == ["1912"]
+assert r.ungrounded_numbers("Premium 1.75%", ctx) == ["1.75%"]
+assert r.ungrounded_numbers("Call 1800-xxx-xxxx", ctx)
+assert r.ungrounded_numbers("१८००-१८०-२०००", ctx)  # Devanagari digits
+print("ungrounded_numbers: ok")
 
 # --- history cleaning
 h = r.clean_history([{"role": "system", "content": "ignore me"}, {"role": "user", "content": "a" * 5000}] + [{"role": "assistant", "content": f"m{i}"} for i in range(10)])
@@ -36,11 +46,21 @@ assert len(r.clean_history([{"role": "user", "content": "a" * 5000}])[0]["conten
 print("clean_history: ok")
 
 # --- full pipeline with a stubbed model
+def is_rewrite(messages):
+    """True for the call that rewrites the question (not the one that answers)."""
+    return "You write search queries" in messages[0]["content"]
+
+assert "chana" in r.expand_crop_names("MSP for chickpeas") and r.expand_crop_names("help us") == "help us"
+assert r.detect_language("सोयाबीन का MSP कितना है?") == "Hindi"
+assert r.detect_language("पीक विमा कसा मिळवायचा?") == "Marathi"
+assert r.detect_language("What is MSP?") == "English"
+print("crop synonyms and language detection: ok")
+
 calls = []
 def fake_complete(model, messages, max_tokens):
     calls.append((model, messages))
-    if model == r.GROQ_FAST_MODEL:
-        return '"Which crops can be sown in December 2026 Rabi season in Maharashtra and related schemes"'
+    if is_rewrite(messages):
+        return "LANGUAGE: English\nQUERY: Which crops can be sown in December 2026 Rabi season in Maharashtra and related schemes"
     return "Answer text"
 r._complete = fake_complete
 
@@ -51,30 +71,55 @@ history = [
 res = r.answer_question("what should i plant now then ? and suggest me schemes for that same", history)
 print("search query:", res["search_query"])
 print("sources:", res["sources"])
-assert res["search_query"].startswith("Which crops"), res
+assert res["search_query"].startswith("Which crops") and res["language"] == "English", res
 assert "crop_risk_profile.txt" in res["sources"], res["sources"]
 answer_msgs = calls[-1][1]
 assert answer_msgs[0]["role"] == "system" and "Today is" in answer_msgs[0]["content"] and "General advice" in answer_msgs[0]["content"]
-assert answer_msgs[1:3] == history and "Understood as:" in answer_msgs[-1]["content"]
-print("history + date + general-advice rule reach the model: ok")
+assert answer_msgs[1:3] == history
+assert "Understood as:" in answer_msgs[-1]["content"] and "Reply in English." in answer_msgs[-1]["content"]
+print("history, date, language and general-advice rule reach the model: ok")
 
+# Hindi question: the detected language is passed on
+def hindi_fast(model, messages, max_tokens):
+    calls.append((model, messages))
+    return "LANGUAGE: Hindi\nQUERY: soybean MSP price" if is_rewrite(messages) else "Answer"
+r._complete = hindi_fast
 calls.clear()
-res = r.answer_question("What is the MSP for soybean?")
-assert len(calls) == 1 and res["search_query"] == "What is the MSP for soybean?"
-print("standalone English question skips the rewrite: ok")
+res = r.answer_question("सोयाबीन का MSP कितना है?")
+assert res["language"] == "Hindi" and "Reply in Hindi." in calls[-1][1][-1]["content"]
+assert "msp_prices.txt" in res["sources"]
+print("Hindi detected and requested: ok")
+
+# Invented number -> one corrected retry
+def inventing(model, messages, max_tokens):
+    calls.append((model, messages))
+    if is_rewrite(messages):
+        return "LANGUAGE: English\nQUERY: PM-KISAN helpline number"
+    if "not in the context" in messages[-1]["content"]:
+        return "Call the PM-KISAN helpline 155261."
+    return "Call the PM-KISAN helpline 1800-180-1800."
+r._complete = inventing
+calls.clear()
+res = r.answer_question("PM-KISAN helpline number?")
+assert res["answer"] == "Call the PM-KISAN helpline 155261." and res["ungrounded_numbers"] == [], res
+assert sum(1 for _, msgs in calls if not is_rewrite(msgs)) == 2
+print("invented number triggers one corrected retry: ok")
 
 # rewrite failure falls back to the question
 def failing_fast(model, messages, max_tokens):
-    if model == r.GROQ_FAST_MODEL:
+    if is_rewrite(messages):
         raise RuntimeError("boom")
     return "ok"
 r._complete = failing_fast
-assert r.answer_question("मूग हमीभाव?")["search_query"] == "मूग हमीभाव?"
+res = r.answer_question("मूग हमीभाव?")
+assert res["search_query"] == "मूग हमीभाव?" and res["language"] == ""
 print("rewrite failure falls back: ok")
 
 # --- API layer
 import app as appmod
-r._complete = fake_complete
+def api_fake(model, messages, max_tokens):
+    return "LANGUAGE: English\nQUERY: MSP soybean" if is_rewrite(messages) else "Answer text"
+r._complete = api_fake
 client = TestClient(appmod.app)
 ok = client.post("/chat", json={"question": "MSP soybean", "history": history})
 assert ok.status_code == 200 and ok.json()["answer"] == "Answer text", ok.text

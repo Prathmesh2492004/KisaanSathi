@@ -30,10 +30,11 @@ Whether a farmer qualifies for a government scheme should be a **traceable yes/n
 ### The chat is grounded in real documents
 
 - `ingest.py` splits every document in `schemes/` into ~500-character chunks with 100 characters of overlap, breaking at paragraph boundaries. Each chunk starts with its document title and section heading (e.g. `[Minimum Support Price (MSP) ... > KHARIF 2025 MSP]`), so a chunk that is only a list of prices still says what the prices are. The chunks' embeddings (`all-MiniLM-L6-v2`, ONNX build via ChromaDB, no PyTorch) are stored in a local ChromaDB collection.
-- **Follow-ups and other languages.** The site sends the last few messages with each question. If the question is a follow-up ("what should I plant then?") or isn't in English, a small, fast model (`openai/gpt-oss-20b`) first rewrites it as one standalone English search query, using the conversation and today's date. The search runs on that query; the answer comes back in the farmer's language (English, Marathi or Hindi).
-- For each question, `rag_engine.py` runs **hybrid retrieval**: the 3 closest chunks by embedding plus the 2 best keyword (BM25) matches. The embedding model is English-only and misses Indian crop and scheme names like *moong*, *udid* or *karjmafi*; keyword search catches them.
+- **Follow-ups and other languages.** The site sends the last few messages with each question. A first model call rewrites the question as one standalone English search query, using the conversation and today's date ("what should I plant then?" → "Rabi season crops to plant in Maharashtra December 2026 and schemes for them"). The farmer's language is detected in code (Marathi and Hindi share Devanagari, so common words decide), and the answer is written in that language: English, Marathi or Hindi.
+- For each question, `rag_engine.py` runs **hybrid retrieval**: the 3 closest chunks by embedding plus the 2 best keyword (BM25) matches. The embedding model is English-only and misses Indian crop and scheme names like *moong*, *udid* or *karjmafi*; keyword search catches them, and a crop-name glossary maps names like *chickpea*, *चना* or *हरभरा* to the documents' *Gram (Chana)*.
 - It then asks an LLM on Groq (`openai/gpt-oss-120b` by default) to answer from that context. The model is told today's date and the farming season (Kharif, Rabi or summer), so "now" and "this year" mean something.
 - **Scheme amounts, eligibility, deadlines, prices and phone numbers come only from the documents.** For questions the documents don't cover, such as what to sow this season, it may add short general advice, always under the heading *General advice (not from official documents)*. Set `ALLOW_GENERAL_ADVICE=false` to turn that off; it then says it doesn't have the information and points to the nearest Krishi Vigyan Kendra or helpline.
+- **Invented numbers are checked in code.** After each answer, every phone number, rupee amount and percentage in it must appear in the retrieved documents, the question or the conversation (Devanagari digits included). If not, the model gets one chance to rewrite the answer without them. This catches made-up helplines like "1800-180-1800" that a prompt rule alone didn't stop.
 - `/chat` is rate-limited per visitor and in total, so the free Groq quota isn't used up by one person, and Groq errors come back as a friendly "please try again" message.
 - Every answer comes back with the source files it was based on.
 
@@ -60,7 +61,7 @@ The chat's knowledge base also includes guidance on drought relief, loan restruc
 | Frontend | React 19, Vite, hash-based routing (no router dependency) |
 | Backend | Python, FastAPI, Pydantic, Uvicorn |
 | Retrieval | Hybrid: ChromaDB + `all-MiniLM-L6-v2` (ONNX) embeddings and a BM25 keyword index |
-| Generation | Groq API: `openai/gpt-oss-120b` for answers, `openai/gpt-oss-20b` for rewriting follow-ups (configurable) |
+| Generation | Groq API, `openai/gpt-oss-120b` for rewriting questions and writing answers (`GROQ_MODEL`, `GROQ_FAST_MODEL`) |
 
 ## API
 
@@ -98,6 +99,10 @@ Re-run `python ingest.py` whenever you add or edit a file in `schemes/`. `python
 | Embedding search, top 5, chunks with section headers | 14 / 18 |
 | **Hybrid: 3 embedding + 2 keyword, chunks with section headers (current)** | **17 / 18** |
 
+### Answer evaluation
+
+`python eval_answers.py` (needs `GROQ_API_KEY`) runs 7 real conversations, including a follow-up, Marathi and Hindi questions, and a question the documents can't answer (garlic MSP). Each answer must be in the farmer's language, contain no phone numbers, amounts or percentages that aren't in the documents, and include the facts the question needs (e.g. soybean MSP 4,892, PM-KISAN helpline 155261). Current result: 7 / 7 on two consecutive runs.
+
 ### 2. Frontend
 
 ```bash
@@ -122,7 +127,9 @@ Backend/
   rag_engine.py          Retrieval + grounded answer generation
   ingest.py              Chunk, embed and store documents in ChromaDB
   inspect_db.py          Inspect the vector store
-  eval_retrieval.py      Retrieval quality check (18 questions)
+  eval_retrieval.py      Retrieval quality check (18 questions, offline)
+  eval_answers.py        Answer quality check with the real model (7 conversations)
+  test_chat.py           Chat pipeline tests with a stubbed model (offline)
   schemes/               Source documents for the chat (21)
 Frontend/
   src/components/        Home, 4-step EligibilityForm, EligibilityResults, Chat
