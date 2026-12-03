@@ -2,7 +2,7 @@
 ingest.py
 
 Reads every .txt file inside schemes/, splits each into overlapping chunks,
-generates embeddings using a local sentence-transformers model, and stores
+generates embeddings using all-MiniLM-L6-v2 (ONNX, CPU-only), and stores
 everything in a persistent ChromaDB collection on disk.
 
 Run this once initially, and again any time you add or edit files in schemes/.
@@ -71,9 +71,7 @@ def main():
         return
 
     print("Loading embedding model (all-MiniLM-L6-v2, downloads on first run) ...")
-    embedding_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
-        model_name="all-MiniLM-L6-v2"
-    )
+    embedding_fn = embedding_functions.ONNXMiniLM_L6_V2()
 
     client = chromadb.PersistentClient(path=CHROMA_DB_DIR)
 

@@ -21,9 +21,7 @@ COLLECTION_NAME = "kisaan_schemes"
 
 
 def get_collection():
-    embedding_fn = embedding_functions.SentenceTransformerEmbeddingFunction(
-        model_name="all-MiniLM-L6-v2"
-    )
+    embedding_fn = embedding_functions.ONNXMiniLM_L6_V2()
     client = chromadb.PersistentClient(path=CHROMA_DB_DIR)
     return client.get_collection(name=COLLECTION_NAME, embedding_function=embedding_fn)
 
