@@ -30,7 +30,11 @@ Whether a farmer qualifies for a government scheme should be a **traceable yes/n
 ### The chat is grounded in real documents
 
 - `ingest.py` splits every document in `schemes/` into ~500-character chunks with 100 characters of overlap, breaking at paragraph boundaries. Each chunk starts with its document title and section heading (e.g. `[Minimum Support Price (MSP) ... > KHARIF 2025 MSP]`), so a chunk that is only a list of prices still says what the prices are. The chunks' embeddings (`all-MiniLM-L6-v2`, ONNX build via ChromaDB, no PyTorch) are stored in a local ChromaDB collection.
-- For each question, `rag_engine.py` runs **hybrid retrieval**: the 3 closest chunks by embedding plus the 2 best keyword (BM25) matches. The embedding model is English-only and misses Indian crop and scheme names like *moong*, *udid* or *karjmafi*; keyword search catches them. It then asks an LLM on Groq (`openai/gpt-oss-120b` by default, set with `GROQ_MODEL`, through Groq's OpenAI-compatible API) to answer **only from that context**. If the answer isn't there, the assistant says so and points the farmer to their nearest Krishi Vigyan Kendra or helpline instead of guessing.
+- **Follow-ups and other languages.** The site sends the last few messages with each question. If the question is a follow-up ("what should I plant then?") or isn't in English, a small, fast model (`openai/gpt-oss-20b`) first rewrites it as one standalone English search query, using the conversation and today's date. The search runs on that query; the answer comes back in the farmer's language (English, Marathi or Hindi).
+- For each question, `rag_engine.py` runs **hybrid retrieval**: the 3 closest chunks by embedding plus the 2 best keyword (BM25) matches. The embedding model is English-only and misses Indian crop and scheme names like *moong*, *udid* or *karjmafi*; keyword search catches them.
+- It then asks an LLM on Groq (`openai/gpt-oss-120b` by default) to answer from that context. The model is told today's date and the farming season (Kharif, Rabi or summer), so "now" and "this year" mean something.
+- **Scheme amounts, eligibility, deadlines, prices and phone numbers come only from the documents.** For questions the documents don't cover, such as what to sow this season, it may add short general advice, always under the heading *General advice (not from official documents)*. Set `ALLOW_GENERAL_ADVICE=false` to turn that off; it then says it doesn't have the information and points to the nearest Krishi Vigyan Kendra or helpline.
+- `/chat` is rate-limited per visitor and in total, so the free Groq quota isn't used up by one person, and Groq errors come back as a friendly "please try again" message.
 - Every answer comes back with the source files it was based on.
 
 ## Schemes covered
@@ -56,7 +60,7 @@ The chat's knowledge base also includes guidance on drought relief, loan restruc
 | Frontend | React 19, Vite, hash-based routing (no router dependency) |
 | Backend | Python, FastAPI, Pydantic, Uvicorn |
 | Retrieval | Hybrid: ChromaDB + `all-MiniLM-L6-v2` (ONNX) embeddings and a BM25 keyword index |
-| Generation | `openai/gpt-oss-120b` via the Groq API (configurable with `GROQ_MODEL`) |
+| Generation | Groq API: `openai/gpt-oss-120b` for answers, `openai/gpt-oss-20b` for rewriting follow-ups (configurable) |
 
 ## API
 
@@ -64,7 +68,7 @@ The chat's knowledge base also includes guidance on drought relief, loan restruc
 |---|---|---|
 | `GET` | `/` | Health check (the frontend header shows whether the backend is reachable) |
 | `POST` | `/check-eligibility` | Body: a `FarmerProfile`. Returns `eligible_count`, `total_schemes_checked` and per-scheme `results` |
-| `POST` | `/chat` | Body: `{ "question": "..." }`. Returns `{ "answer": "...", "sources": [...] }` |
+| `POST` | `/chat` | Body: `{ "question": "...", "history": [{ "role": "user" \| "assistant", "content": "..." }] }` (history optional). Returns `{ "answer": "...", "sources": [...] }` |
 
 ## Run it locally
 
