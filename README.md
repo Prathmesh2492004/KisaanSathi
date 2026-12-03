@@ -14,7 +14,7 @@ flowchart LR
     F[React + Vite frontend] -->|POST /check-eligibility| E[Rule-based eligibility engine]
     F -->|POST /chat| R[RAG engine]
     E --> J[(eligibility_rules/*.json<br>12 schemes)]
-    R -->|top 4 chunks| C[(ChromaDB<br>all-MiniLM-L6-v2 embeddings)]
+    R -->|3 embedding + 2 keyword matches| C[(ChromaDB<br>all-MiniLM-L6-v2 embeddings<br>+ BM25 keyword index)]
     R -->|grounded prompt| L[gpt-oss-120b via Groq]
     S[schemes/*.txt<br>21 documents] -->|ingest.py| C
 ```
@@ -29,8 +29,8 @@ Whether a farmer qualifies for a government scheme should be a **traceable yes/n
 
 ### The chat is grounded in real documents
 
-- `ingest.py` splits every document in `schemes/` into ~500-character chunks with 100 characters of overlap, breaking at paragraph boundaries, and stores their embeddings (`all-MiniLM-L6-v2`, ONNX build via ChromaDB, no PyTorch) in a local ChromaDB collection.
-- For each question, `rag_engine.py` retrieves the 4 most relevant chunks and asks an LLM on Groq (`openai/gpt-oss-120b` by default, set with `GROQ_MODEL`, through Groq's OpenAI-compatible API) to answer **only from that context**. If the answer isn't there, the assistant says so and points the farmer to their nearest Krishi Vigyan Kendra or helpline instead of guessing.
+- `ingest.py` splits every document in `schemes/` into ~500-character chunks with 100 characters of overlap, breaking at paragraph boundaries. Each chunk starts with its document title and section heading (e.g. `[Minimum Support Price (MSP) ... > KHARIF 2025 MSP]`), so a chunk that is only a list of prices still says what the prices are. The chunks' embeddings (`all-MiniLM-L6-v2`, ONNX build via ChromaDB, no PyTorch) are stored in a local ChromaDB collection.
+- For each question, `rag_engine.py` runs **hybrid retrieval**: the 3 closest chunks by embedding plus the 2 best keyword (BM25) matches. The embedding model is English-only and misses Indian crop and scheme names like *moong*, *udid* or *karjmafi*; keyword search catches them. It then asks an LLM on Groq (`openai/gpt-oss-120b` by default, set with `GROQ_MODEL`, through Groq's OpenAI-compatible API) to answer **only from that context**. If the answer isn't there, the assistant says so and points the farmer to their nearest Krishi Vigyan Kendra or helpline instead of guessing.
 - Every answer comes back with the source files it was based on.
 
 ## Schemes covered
@@ -55,7 +55,7 @@ The chat's knowledge base also includes guidance on drought relief, loan restruc
 |---|---|
 | Frontend | React 19, Vite, hash-based routing (no router dependency) |
 | Backend | Python, FastAPI, Pydantic, Uvicorn |
-| Retrieval | ChromaDB (persistent, local), `all-MiniLM-L6-v2` (ONNX) |
+| Retrieval | Hybrid: ChromaDB + `all-MiniLM-L6-v2` (ONNX) embeddings and a BM25 keyword index |
 | Generation | `openai/gpt-oss-120b` via the Groq API (configurable with `GROQ_MODEL`) |
 
 ## API
@@ -84,6 +84,16 @@ uvicorn app:app --reload        # http://localhost:8000
 
 Re-run `python ingest.py` whenever you add or edit a file in `schemes/`. `python inspect_db.py` lets you look inside the vector store.
 
+### Retrieval evaluation
+
+`python eval_retrieval.py` checks 18 real questions (MSP prices, premiums, interest rates, pensions, subsidies, helplines) for whether the fact needed to answer each one reaches the model. It runs offline, without a Groq key.
+
+| Retrieval setup | Questions with the needed fact retrieved |
+|---|---|
+| Embedding search, top 4, plain chunks (original) | 9 / 18 |
+| Embedding search, top 5, chunks with section headers | 14 / 18 |
+| **Hybrid: 3 embedding + 2 keyword, chunks with section headers (current)** | **17 / 18** |
+
 ### 2. Frontend
 
 ```bash
@@ -108,6 +118,7 @@ Backend/
   rag_engine.py          Retrieval + grounded answer generation
   ingest.py              Chunk, embed and store documents in ChromaDB
   inspect_db.py          Inspect the vector store
+  eval_retrieval.py      Retrieval quality check (18 questions)
   schemes/               Source documents for the chat (21)
 Frontend/
   src/components/        Home, 4-step EligibilityForm, EligibilityResults, Chat
