@@ -18,6 +18,10 @@ CHROMA_DB_DIR = os.path.join(os.path.dirname(__file__), "chroma_db")
 COLLECTION_NAME = "kisaan_schemes"
 TOP_K = 4  # number of chunks to retrieve per question
 
+# Groq retires models over time (llama-3.3-70b-versatile was shut down in
+# Aug 2026), so the model is configurable. See console.groq.com/docs/models.
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+
 _embedding_fn = embedding_functions.ONNXMiniLM_L6_V2()
 _client = chromadb.PersistentClient(path=CHROMA_DB_DIR)
 _collection = _client.get_collection(name=COLLECTION_NAME, embedding_function=_embedding_fn)
@@ -64,13 +68,20 @@ def answer_question(query):
 
 Farmer's question: {query}"""
 
+    extra = {}
+    if GROQ_MODEL.startswith("openai/gpt-oss"):
+        # Reasoning model: keep reasoning short so it doesn't use up the
+        # token budget meant for the answer.
+        extra["reasoning_effort"] = "low"
+
     response = _groq_client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
-        max_tokens=1000,
+        model=GROQ_MODEL,
+        max_tokens=2048,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_message}
-        ]
+        ],
+        **extra,
     )
 
     answer_text = response.choices[0].message.content
