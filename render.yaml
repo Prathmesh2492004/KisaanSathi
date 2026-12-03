@@ -14,4 +14,4 @@ services:
       - key: GROQ_API_KEY
         sync: false # Render asks for this value when you create the Blueprint
       - key: ALLOWED_ORIGINS
-        value: http://localhost:5173 # replace with your Vercel URL once the frontend is live
+        value: https://kisaansathi-two.vercel.app,http://localhost:5173 # Vercel production URL + local dev
