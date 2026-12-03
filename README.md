@@ -15,7 +15,7 @@ flowchart LR
     F -->|POST /chat| R[RAG engine]
     E --> J[(eligibility_rules/*.json<br>12 schemes)]
     R -->|top 4 chunks| C[(ChromaDB<br>all-MiniLM-L6-v2 embeddings)]
-    R -->|grounded prompt| L[LLaMA 3.3 70B via Groq]
+    R -->|grounded prompt| L[gpt-oss-120b via Groq]
     S[schemes/*.txt<br>21 documents] -->|ingest.py| C
 ```
 
@@ -30,7 +30,7 @@ Whether a farmer qualifies for a government scheme should be a **traceable yes/n
 ### The chat is grounded in real documents
 
 - `ingest.py` splits every document in `schemes/` into ~500-character chunks with 100 characters of overlap, breaking at paragraph boundaries, and stores their embeddings (`all-MiniLM-L6-v2`, ONNX build via ChromaDB, no PyTorch) in a local ChromaDB collection.
-- For each question, `rag_engine.py` retrieves the 4 most relevant chunks and asks LLaMA 3.3 70B (through Groq's OpenAI-compatible API) to answer **only from that context**. If the answer isn't there, the assistant says so and points the farmer to their nearest Krishi Vigyan Kendra or helpline instead of guessing.
+- For each question, `rag_engine.py` retrieves the 4 most relevant chunks and asks an LLM on Groq (`openai/gpt-oss-120b` by default, set with `GROQ_MODEL`, through Groq's OpenAI-compatible API) to answer **only from that context**. If the answer isn't there, the assistant says so and points the farmer to their nearest Krishi Vigyan Kendra or helpline instead of guessing.
 - Every answer comes back with the source files it was based on.
 
 ## Schemes covered
@@ -56,7 +56,7 @@ The chat's knowledge base also includes guidance on drought relief, loan restruc
 | Frontend | React 19, Vite, hash-based routing (no router dependency) |
 | Backend | Python, FastAPI, Pydantic, Uvicorn |
 | Retrieval | ChromaDB (persistent, local), `all-MiniLM-L6-v2` (ONNX) |
-| Generation | LLaMA 3.3 70B Versatile via the Groq API |
+| Generation | `openai/gpt-oss-120b` via the Groq API (configurable with `GROQ_MODEL`) |
 
 ## API
 
