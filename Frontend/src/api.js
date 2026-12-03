@@ -30,9 +30,13 @@ export function checkHealth() {
   return request("/");
 }
 
-/** POST /chat → { answer: string, sources: string[] } */
-export function askQuestion(question) {
-  return request("/chat", { method: "POST", body: JSON.stringify({ question }) });
+/**
+ * POST /chat → { answer: string, sources: string[] }
+ * `history` is the earlier conversation, oldest first: [{ role: "user" | "assistant", content }].
+ * It lets the backend understand follow-ups like "what should I plant then?".
+ */
+export function askQuestion(question, history = []) {
+  return request("/chat", { method: "POST", body: JSON.stringify({ question, history }) });
 }
 
 /** POST /check-eligibility → { eligible_count, total_schemes_checked, results[] } */

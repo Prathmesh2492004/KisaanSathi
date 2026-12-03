@@ -7,10 +7,13 @@ const SUGGESTIONS = [
   "My crop was damaged by heavy rain. What should I do?",
   "How do I apply for PM-KISAN?",
   "What is the MSP for soybean this year?",
-  "Am I eligible for the Maharashtra loan waiver?",
+  "Which crops can I sow this season, and which schemes help?",
   "Which documents do I need for crop insurance?",
-  "Where is the nearest place to get help?",
+  "पीक विमा कसा मिळवायचा?",
 ];
+
+// Earlier messages sent with each question so follow-ups make sense.
+const HISTORY_MESSAGES = 6;
 
 const ACRONYMS = /^(pm|kcc|msp|smam|pkvy|pmfby|pmksy)$/i;
 
@@ -35,11 +38,18 @@ export default function Chat({ messages, setMessages, pendingQuestion, clearPend
     const question = text.trim();
     if (!question || loading) return;
 
+    // Earlier user/assistant messages, so follow-ups like "what about that
+    // scheme?" make sense to the backend. Error bubbles are left out.
+    const history = messages
+      .filter((m) => m.role === "user" || m.role === "assistant")
+      .slice(-HISTORY_MESSAGES)
+      .map((m) => ({ role: m.role, content: m.text }));
+
     setInput("");
     setMessages((m) => [...m, { role: "user", text: question }]);
     setLoading(true);
     try {
-      const res = await askQuestion(question);
+      const res = await askQuestion(question, history);
       setMessages((m) => [...m, { role: "assistant", text: res.answer, sources: res.sources || [] }]);
     } catch (err) {
       setMessages((m) => [...m, { role: "error", text: err.message, retry: question }]);
@@ -88,7 +98,8 @@ export default function Chat({ messages, setMessages, pendingQuestion, clearPend
               <h1>Namaskar! I'm Sahayak.</h1>
               <p>
                 Ask me about government schemes, crop insurance, loans, loan waivers, MSP prices,
-                or where to go for help. My answers come from official scheme documents.
+                what to sow this season, or where to go for help. Scheme details come from official
+                documents. You can ask in English, मराठी or हिंदी.
               </p>
               <div className="chips">
                 {SUGGESTIONS.map((q) => (
