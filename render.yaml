@@ -1,0 +1,17 @@
+# Render Blueprint for the KisaanSathi API (free tier).
+# In Render: New -> Blueprint -> pick this repo. See DEPLOY.md.
+services:
+  - type: web
+    name: kisaansathi-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Backend/Dockerfile
+    dockerContext: ./Backend
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false # Render asks for this value when you create the Blueprint
+      - key: ALLOWED_ORIGINS
+        value: http://localhost:5173 # replace with your Vercel URL once the frontend is live
