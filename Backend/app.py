@@ -93,9 +93,16 @@ class ChatRequest(BaseModel):
     history: list[ChatTurn] = Field(default_factory=list, max_length=20)
 
 
+class WebSource(BaseModel):
+    title: str
+    url: str
+
+
 class ChatResponse(BaseModel):
     answer: str
     sources: list[str]
+    # Government web pages used when the documents didn't have the answer.
+    web_sources: list[WebSource] = []
 
 
 @app.get("/")
@@ -119,8 +126,14 @@ def chat(body: ChatRequest, request: Request):
         log.exception("Chat failed")
         raise HTTPException(503, "Sahayak couldn't answer just now. Please try again in a moment.")
 
-    log.info("chat: %r -> search %r -> %s", question[:80], result["search_query"][:80], result["sources"])
-    return ChatResponse(answer=result["answer"], sources=result["sources"])
+    log.info(
+        "chat: %r -> search %r -> %s, found in documents: %s, web: %s",
+        question[:80], result["search_query"][:80], result["sources"],
+        result.get("found_in_documents"), [s["url"] for s in result.get("web_sources", [])],
+    )
+    return ChatResponse(
+        answer=result["answer"], sources=result["sources"], web_sources=result.get("web_sources", [])
+    )
 
 
 @app.post("/check-eligibility")

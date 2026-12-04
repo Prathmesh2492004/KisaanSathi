@@ -4,3 +4,4 @@ python-dotenv
 chromadb
 openai
 pydantic
+ddgs
