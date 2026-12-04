@@ -5,17 +5,26 @@
 Indian farmers can apply for dozens of central and Maharashtra state schemes, but finding out which ones apply to *them* means reading long official documents full of exclusions and conditions. KisaanSathi does two things:
 
 1. **Checks eligibility** for 12 schemes from a short form, and explains *why* the farmer qualifies or doesn't, with the benefit and the documents to bring.
-2. **Answers questions** in plain language ("How do I claim crop insurance after a drought?") using retrieval-augmented generation over 21 scheme and guidance documents, and shows the sources it used.
+2. **Answers questions** in plain language ("How do I claim crop insurance after a drought?") in English, मराठी or हिंदी, using retrieval-augmented generation over 21 scheme and guidance documents, and shows the sources it used. When the documents don't have the answer (this year's MSP, the latest PM-KISAN instalment), it searches Indian government websites and links to them.
+
+## Live demo
+
+- **App:** https://kisaansathi-two.vercel.app
+- **API:** https://kisaansathi-api.onrender.com (health check at `/`)
+
+The API runs on Render's free plan, which sleeps after 15 minutes without traffic: the first question after a pause can take about a minute while it wakes up.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    F[React + Vite frontend] -->|POST /check-eligibility| E[Rule-based eligibility engine]
-    F -->|POST /chat| R[RAG engine]
+    F[React + Vite frontend<br>Vercel] -->|POST /check-eligibility| E[Rule-based eligibility engine]
+    F -->|POST /chat + recent messages| R[RAG engine<br>FastAPI on Render]
     E --> J[(eligibility_rules/*.json<br>12 schemes)]
-    R -->|3 embedding + 2 keyword matches| C[(ChromaDB<br>all-MiniLM-L6-v2 embeddings<br>+ BM25 keyword index)]
-    R -->|grounded prompt| L[gpt-oss-120b via Groq]
+    R -->|1. rewrite follow-up,<br>detect language| L[gpt-oss-120b via Groq<br>backup: gpt-oss-20b]
+    R -->|2. 3 embedding + 2 keyword matches| C[(ChromaDB<br>all-MiniLM-L6-v2 embeddings<br>+ BM25 keyword index)]
+    R -->|3. grounded answer +<br>number check| L
+    R -->|4. only if the documents<br>don't have it| W[Government websites<br>*.gov.in / *.nic.in]
     S[schemes/*.txt<br>21 documents] -->|ingest.py| C
 ```
 
@@ -104,7 +113,16 @@ Re-run `python ingest.py` whenever you add or edit a file in `schemes/`. `python
 
 ### Answer evaluation
 
-`python eval_answers.py` (needs `GROQ_API_KEY`) runs 7 real conversations, including a follow-up, Marathi and Hindi questions, and a question the documents can't answer (garlic MSP). Each answer must be in the farmer's language, contain no phone numbers, amounts or percentages that aren't in the documents, and include the facts the question needs (e.g. soybean MSP 4,892, PM-KISAN helpline 155261). Current result: 7 / 7 on two consecutive runs.
+`python eval_answers.py` (needs `GROQ_API_KEY`) runs 7 real conversations, including a follow-up, Marathi and Hindi questions, and a question the documents can't answer (garlic MSP). Each answer must be in the farmer's language, contain no phone numbers, amounts or percentages that aren't in the documents, and include the facts the question needs (e.g. soybean MSP 4,892, PM-KISAN helpline 155261). Current result: 7 / 7 on two consecutive runs with `gpt-oss-120b`, and 7 / 7 with web search on and every call on the backup `gpt-oss-20b`.
+
+### Offline tests
+
+```bash
+python test_chat.py         # chat pipeline with a stubbed model: history, language, number check, [VERIFY] tags, web fallback, backup model, rate limits, API validation
+python test_web_search.py   # web search with a stubbed search engine: government sites only, table parsing, passage picking, cache, hourly cap
+```
+
+Neither needs a Groq key or the internet.
 
 ### 2. Frontend
 
@@ -119,11 +137,15 @@ npm run dev                     # http://localhost:5173
 
 The backend ships with a `Dockerfile` and a Render Blueprint (`render.yaml`), and the frontend deploys to Vercel. See [DEPLOY.md](DEPLOY.md) for the step-by-step guide.
 
+- **Backend:** Render, free plan, Docker, Singapore region. The image uses the ONNX build of the embedding model (no PyTorch), so it runs in about 260 MB, within the 512 MB free instance. `fetch_model.py` downloads the model at build time, with retries and a checksum, and `ingest.py` builds the vector store into the image. Every push to `main` redeploys.
+- **Frontend:** Vercel, root directory `Frontend`, with `VITE_API_URL` pointing at the Render API. Every push to `main` redeploys.
+- **Settings** (Render environment): `GROQ_API_KEY` (required), `ALLOWED_ORIGINS`, and the optional `GROQ_MODEL`, `GROQ_FAST_MODEL`, `GROQ_BACKUP_MODEL`, `ALLOW_GENERAL_ADVICE`, `WEB_SEARCH`, `WEB_SEARCHES_PER_HOUR`, `CHAT_LIMIT_PER_VISITOR` and `CHAT_LIMIT_TOTAL`. See `Backend/.env.example`.
+
 ## Project structure
 
 ```
 Backend/
-  app.py                 FastAPI app and routes
+  app.py                 FastAPI app and routes (rate limits, friendly errors)
   farmer_profile.py      Pydantic model of the intake form
   eligibility_engine.py  Deterministic rule matching with reasons
   eligibility_rules/     One JSON rule file per scheme (12)
@@ -136,10 +158,36 @@ Backend/
   test_chat.py           Chat pipeline tests with a stubbed model (offline)
   test_web_search.py     Web search tests with a stubbed search engine (offline)
   schemes/               Source documents for the chat (21)
+  Dockerfile             Container for Render (or any Docker host)
+  fetch_model.py         Downloads the ONNX embedding model at build time
+  .env.example           All settings, with defaults
 Frontend/
   src/components/        Home, 4-step EligibilityForm, EligibilityResults, Chat
   src/api.js             Client for the FastAPI backend
+render.yaml              Render Blueprint for the API
+DEPLOY.md                Deployment guide
 ```
+
+## Development history
+
+| PR | What changed |
+|---|---|
+| #1 | React + Vite frontend: home page, 4-step eligibility form, results with reasons, chat |
+| #3 | Project README |
+| #4 | Backend deployable on Render's free plan: ONNX embeddings instead of PyTorch, Dockerfile, `render.yaml`, `DEPLOY.md` |
+| #5 | Docker build fixes on Render: folder permissions, embedding model downloaded at build time with retries |
+| #6 | Chat fixed after Groq retired `llama-3.3-70b-versatile` (moved to `gpt-oss-120b`); Vercel site allowed by CORS |
+| #7 | Better retrieval: section headers on every chunk and hybrid embedding + BM25 search, 9/18 → 17/18 questions with the needed fact |
+| #8 | Conversation memory, today's date and season, Marathi and Hindi, labelled general advice, rate limits, friendly errors |
+| #9 | Answers always in the farmer's language; invented phone numbers, amounts and percentages caught in code and corrected |
+| #10 | `[VERIFY]` markers from the source documents hidden in answers |
+| #11 | MSP amounts found for Hindi and Marathi questions; leftover bold markers removed |
+| #12 | Government-website search when the documents don't have the answer; backup model when the free quota runs out |
+
+## Known gaps
+
+- Some figures in `schemes/` are a year behind (e.g. soybean MSP is listed as Rs 4,892 for 2025-26; the official 2025-26 figure is Rs 5,328). The web search finds newer figures when a farmer asks about "this year", but the documents themselves should be updated.
+- Some government sites (e.g. pmkisan.gov.in) have incomplete certificate chains. Certificate checks stay on, so only their search summary is used.
 
 ## Adding a scheme
 
