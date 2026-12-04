@@ -27,6 +27,7 @@ print("today_line:", r.today_line(datetime(2026, 12, 4, tzinfo=r._IST)))
 assert r.parse_understanding("LANGUAGE: Hindi\nQUERY: soybean MSP") == ("Hindi", "soybean MSP")
 assert r.parse_understanding("**LANGUAGE:** Marathi\n**QUERY:** \"crop insurance\"") == ("Marathi", "crop insurance")
 assert r.parse_understanding("no labels here") == ("", "")
+assert r.parse_understanding("LANGUAGE: Hindi\nQUERY: soybean MSP amount\x00") == ("Hindi", "soybean MSP amount")
 print("parse_understanding: ok")
 
 # --- number grounding
@@ -38,6 +39,14 @@ assert r.ungrounded_numbers("Premium 1.75%", ctx) == ["1.75%"]
 assert r.ungrounded_numbers("Call 1800-xxx-xxxx", ctx)
 assert r.ungrounded_numbers("१८००-१८०-२०००", ctx)  # Devanagari digits
 print("ungrounded_numbers: ok")
+
+# --- [VERIFY] tags removed from answers
+assert r.strip_verify_tags("- Wheat – Rs 2,425 per quintal (MSP 2025‑26) – [VERIFY]  \n- Next") == "- Wheat – Rs 2,425 per quintal (MSP 2025‑26)  \n- Next"
+assert r.strip_verify_tags("MSP **Rs. 4,892 प्रति क्विंटल** है [VERIFY 2025‑26]। कृपया") == "MSP **Rs. 4,892 प्रति क्विंटल** है। कृपया"
+assert r.strip_verify_tags("Helpline 155261 [verify active] (call 9-6)") == "Helpline 155261 (call 9-6)"
+assert r.strip_verify_tags("Certificate ([VERIFY]) needed") == "Certificate needed"
+assert r.strip_verify_tags("No tags here – keep 7-10 days") == "No tags here – keep 7-10 days"
+print("strip_verify_tags: ok")
 
 # --- history cleaning
 h = r.clean_history([{"role": "system", "content": "ignore me"}, {"role": "user", "content": "a" * 5000}] + [{"role": "assistant", "content": f"m{i}"} for i in range(10)])
