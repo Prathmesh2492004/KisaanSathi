@@ -276,6 +276,7 @@ def parse_understanding(text):
     for line in text.splitlines():
         key, _, value = line.partition(":")
         key = key.strip().strip("*").strip().upper()
+        value = re.sub(r"[\x00-\x1f\x7f]", "", value)  # stray control characters
         value = value.strip().strip("*").strip().strip('"').strip()
         if key == "LANGUAGE":
             language = value
@@ -372,6 +373,21 @@ def ungrounded_numbers(answer, allowed_text):
     return sorted(set(bad))
 
 
+# The scheme files mark figures that need checking with "[VERIFY]" or
+# "[VERIFY 2025-26]". The model is asked to say "please confirm" instead of
+# copying the tag, but doesn't always, so the tags are removed here.
+_VERIFY_TAG_RE = re.compile(r"[ \t]*(?:[–—-][ \t]*)?\[\s*VERIFY[^\]\n]*\]", re.IGNORECASE)
+_EMPTY_BRACKETS_RE = re.compile(r"[ \t]*\(\s*\)")
+_INNER_SPACES_RE = re.compile(r"(?<=\S)[ \t]{2,}(?=\S)")
+
+
+def strip_verify_tags(text):
+    """Remove [VERIFY ...] tags (and a dash before one), leaving the rest as is."""
+    text = _VERIFY_TAG_RE.sub("", text)
+    text = _EMPTY_BRACKETS_RE.sub("", text)
+    return _INNER_SPACES_RE.sub(" ", text)
+
+
 def answer_question(question, history=None):
     """Full RAG pipeline: understand the question in the context of the
     conversation, retrieve relevant chunks, ask Groq to answer grounded in
@@ -427,7 +443,7 @@ Farmer's question: {question}
             log.warning("Numbers still not in the context after retry: %s", invented)
 
     return {
-        "answer": answer_text,
+        "answer": strip_verify_tags(answer_text),
         "sources": sources,
         "search_query": search_query,
         "language": language,
