@@ -1104,6 +1104,43 @@ input[aria-invalid="true"] {
   border: 1px solid var(--border);
 }
 
+.web-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: #fdf6e3;
+  border: 1px solid var(--wheat);
+  font-size: 0.8rem;
+  color: var(--text);
+}
+
+.web-note strong {
+  font-weight: 600;
+}
+
+.web-note ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.web-note a {
+  color: var(--green-700);
+  word-break: break-word;
+}
+
+.web-note .web-host {
+  color: var(--text-muted);
+}
+
+@media (prefers-color-scheme: dark) {
+  .web-note {
+    background: #2a2516;
+    border-color: #5c4d24;
+  }
+}
+
 .typing {
   flex-direction: row;
   gap: 5px;

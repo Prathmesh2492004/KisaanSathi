@@ -33,8 +33,10 @@ Whether a farmer qualifies for a government scheme should be a **traceable yes/n
 - **Follow-ups and other languages.** The site sends the last few messages with each question. A first model call rewrites the question as one standalone English search query, using the conversation and today's date ("what should I plant then?" → "Rabi season crops to plant in Maharashtra December 2026 and schemes for them"). The farmer's language is detected in code (Marathi and Hindi share Devanagari, so common words decide), and the answer is written in that language: English, Marathi or Hindi.
 - For each question, `rag_engine.py` runs **hybrid retrieval**: the 3 closest chunks by embedding plus the 2 best keyword (BM25) matches. The embedding model is English-only and misses Indian crop and scheme names like *moong*, *udid* or *karjmafi*; keyword search catches them, and a crop-name glossary maps names like *chickpea*, *चना* or *हरभरा* to the documents' *Gram (Chana)*.
 - It then asks an LLM on Groq (`openai/gpt-oss-120b` by default) to answer from that context. The model is told today's date and the farming season (Kharif, Rabi or summer), so "now" and "this year" mean something.
-- **Scheme amounts, eligibility, deadlines, prices and phone numbers come only from the documents.** For questions the documents don't cover, such as what to sow this season, it may add short general advice, always under the heading *General advice (not from official documents)*. Set `ALLOW_GENERAL_ADVICE=false` to turn that off; it then says it doesn't have the information and points to the nearest Krishi Vigyan Kendra or helpline.
+- **Scheme amounts, eligibility, deadlines, prices and phone numbers come only from the documents** (or, when those don't have them, from government websites; see below). For questions the documents don't cover, such as what to sow this season, it may add short general advice, always under the heading *General advice (not from official documents)*. Set `ALLOW_GENERAL_ADVICE=false` to turn that off; it then says it doesn't have the information and points to the nearest Krishi Vigyan Kendra or helpline.
 - **Invented numbers are checked in code.** After each answer, every phone number, rupee amount and percentage in it must appear in the retrieved documents, the question or the conversation (Devanagari digits included). If not, the model gets one chance to rewrite the answer without them. This catches made-up helplines like "1800-180-1800" that a prompt rule alone didn't stop.
+- **Government websites when the documents don't have it.** Each answer starts with a hidden line saying whether the documents had what was asked: `FOUND: yes`, `partly` or `no`. "Partly" includes a figure that's only there for an older year when the farmer asked about this year, e.g. this year's MSP. On `partly` or `no`, `web_search.py` searches **Indian government sites only** (`*.gov.in`, `*.nic.in`) through DuckDuckGo (the free `ddgs` library, no API key). It reads the top pages and keeps only the lines that match the question, plus a table's column names, so the model gets about a thousand characters per page. The model then answers again from the documents and those pages, naming the website after each fact. The same number check applies, with the pages' text added to what's allowed. The site shows the links under a "🌐 Also searched government websites" note. Page text is treated as information, never as instructions; redirects to other sites aren't followed. Searches are cached for 6 hours and capped per hour (`WEB_SEARCHES_PER_HOUR`, default 30). If the search finds nothing or is blocked, the documents' answer is returned as before. Set `WEB_SEARCH=false` to turn it off.
+- **Backup model.** Groq's free tier limits each model separately (e.g. 200K tokens a day for `gpt-oss-120b`). When the main model's limit is reached, the call is retried on `openai/gpt-oss-20b` (`GROQ_BACKUP_MODEL`) instead of failing.
 - `/chat` is rate-limited per visitor and in total, so the free Groq quota isn't used up by one person, and Groq errors come back as a friendly "please try again" message.
 - Every answer comes back with the source files it was based on.
 
@@ -61,7 +63,8 @@ The chat's knowledge base also includes guidance on drought relief, loan restruc
 | Frontend | React 19, Vite, hash-based routing (no router dependency) |
 | Backend | Python, FastAPI, Pydantic, Uvicorn |
 | Retrieval | Hybrid: ChromaDB + `all-MiniLM-L6-v2` (ONNX) embeddings and a BM25 keyword index |
-| Generation | Groq API, `openai/gpt-oss-120b` for rewriting questions and writing answers (`GROQ_MODEL`, `GROQ_FAST_MODEL`) |
+| Generation | Groq API, `openai/gpt-oss-120b` for rewriting questions and writing answers (`GROQ_MODEL`, `GROQ_FAST_MODEL`), `openai/gpt-oss-20b` as backup (`GROQ_BACKUP_MODEL`) |
+| Web fallback | `ddgs` (DuckDuckGo, no key) limited to `*.gov.in` / `*.nic.in`, `httpx` to read pages |
 
 ## API
 
@@ -69,7 +72,7 @@ The chat's knowledge base also includes guidance on drought relief, loan restruc
 |---|---|---|
 | `GET` | `/` | Health check (the frontend header shows whether the backend is reachable) |
 | `POST` | `/check-eligibility` | Body: a `FarmerProfile`. Returns `eligible_count`, `total_schemes_checked` and per-scheme `results` |
-| `POST` | `/chat` | Body: `{ "question": "...", "history": [{ "role": "user" \| "assistant", "content": "..." }] }` (history optional). Returns `{ "answer": "...", "sources": [...] }` |
+| `POST` | `/chat` | Body: `{ "question": "...", "history": [{ "role": "user" \| "assistant", "content": "..." }] }` (history optional). Returns `{ "answer": "...", "sources": [...], "web_sources": [{ "title": "...", "url": "..." }] }` (`web_sources` is empty unless government websites were searched) |
 
 ## Run it locally
 
@@ -125,11 +128,13 @@ Backend/
   eligibility_engine.py  Deterministic rule matching with reasons
   eligibility_rules/     One JSON rule file per scheme (12)
   rag_engine.py          Retrieval + grounded answer generation
+  web_search.py          Government-site search when the documents don't have the answer
   ingest.py              Chunk, embed and store documents in ChromaDB
   inspect_db.py          Inspect the vector store
   eval_retrieval.py      Retrieval quality check (18 questions, offline)
   eval_answers.py        Answer quality check with the real model (7 conversations)
   test_chat.py           Chat pipeline tests with a stubbed model (offline)
+  test_web_search.py     Web search tests with a stubbed search engine (offline)
   schemes/               Source documents for the chat (21)
 Frontend/
   src/components/        Home, 4-step EligibilityForm, EligibilityResults, Chat

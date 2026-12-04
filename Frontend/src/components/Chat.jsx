@@ -27,6 +27,23 @@ function prettySource(file) {
     .join(" ");
 }
 
+function hostName(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+function isGovernmentUrl(url) {
+  try {
+    const u = new URL(url);
+    return /^https?:$/.test(u.protocol) && /(^|\.)(gov|nic)\.in$/.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export default function Chat({ messages, setMessages, pendingQuestion, clearPendingQuestion }) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -50,7 +67,13 @@ export default function Chat({ messages, setMessages, pendingQuestion, clearPend
     setLoading(true);
     try {
       const res = await askQuestion(question, history);
-      setMessages((m) => [...m, { role: "assistant", text: res.answer, sources: res.sources || [] }]);
+      // Only http(s) links to government sites are shown (the backend
+      // already filters them; this is a second check).
+      const webSources = (res.web_sources || []).filter((s) => isGovernmentUrl(s.url));
+      setMessages((m) => [
+        ...m,
+        { role: "assistant", text: res.answer, sources: res.sources || [], webSources },
+      ]);
     } catch (err) {
       setMessages((m) => [...m, { role: "error", text: err.message, retry: question }]);
     } finally {
@@ -120,6 +143,25 @@ export default function Chat({ messages, setMessages, pendingQuestion, clearPend
               )}
               <div className="msg-bubble">
                 {m.role === "assistant" ? <FormattedText text={m.text} /> : <p>{m.text}</p>}
+
+                {m.webSources?.length > 0 && (
+                  <div className="web-note">
+                    <span>
+                      <strong>🌐 Also searched government websites.</strong> The official documents
+                      didn't fully answer this. Check these pages for the latest details.
+                    </span>
+                    <ul>
+                      {m.webSources.map((s) => (
+                        <li key={s.url}>
+                          <a href={s.url} target="_blank" rel="noopener noreferrer nofollow">
+                            {s.title || hostName(s.url)}
+                          </a>{" "}
+                          <span className="web-host">({hostName(s.url)})</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
                 {m.sources?.length > 0 && (
                   <div className="sources">

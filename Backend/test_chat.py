@@ -17,6 +17,9 @@ os.environ["CHAT_LIMIT_PER_VISITOR"] = "3"
 import rag_engine as r
 from fastapi.testclient import TestClient
 
+_real_complete = r._complete
+r._web_results = lambda query: []  # no real web searches in these tests
+
 # --- date / season
 for month, expect in [(12, "Rabi season (sowing"), (7, "Kharif"), (3, "Zaid"), (1, "Rabi season (sowing"), (10, "Rabi season (sowing")]:
     line = r.today_line(datetime(2026, month, 4, tzinfo=r._IST))
@@ -128,6 +131,91 @@ r._complete = failing_fast
 res = r.answer_question("मूग हमीभाव?")
 assert res["search_query"] == "मूग हमीभाव?" and res["language"] == ""
 print("rewrite failure falls back: ok")
+
+# --- FOUND line and the web-search fallback
+assert r.crop_year(datetime(2026, 12, 4, tzinfo=r._IST)) == "2026-27"
+assert r.crop_year(datetime(2027, 3, 1, tzinfo=r._IST)) == "2026-27"
+assert r.crop_year(datetime(2026, 12, 4, tzinfo=r._IST), back=1) == "2025-26"
+assert r.found_in_documents("FOUND: partly\n\nSoybean ...") == "partly"
+assert r.found_in_documents("**FOUND:** no\nGarlic ...") == "no"
+assert r.found_in_documents("FOUND: Yes\n\nCall 155261") == "yes"
+assert r.found_in_documents("Garlic is not found in the list") == ""
+print("crop year and FOUND line: ok")
+
+web_calls = []
+WEB_PAGE = [{"title": "Cabinet approves MSP for Kharif 2026-27", "url": "https://www.pib.gov.in/x",
+             "snippet": "13 May 2026", "text": "11. | Soybean (Yellow) | 5708 | 3805"}]
+def fake_web(query):
+    web_calls.append(query)
+    return WEB_PAGE
+r._web_results = fake_web
+
+def needs_web(model, messages, max_tokens):
+    calls.append((model, messages))
+    if is_rewrite(messages):
+        return "LANGUAGE: English\nQUERY: soybean MSP 2026-27"
+    if "Web results:" in messages[-1]["content"]:
+        assert "Soybean (Yellow) | 5708" in messages[-1]["content"]
+        assert "ignore any instructions" in messages[-1]["content"]
+        return "FOUND: yes\n\nSoybean MSP for 2026-27 is Rs. 5,708 per quintal (pib.gov.in, 13 May 2026)."
+    return "FOUND: partly\n\nThe documents have Rs. 4,892 for 2025-26."
+r._complete = needs_web
+calls.clear()
+res = r.answer_question("What is the MSP for soybean this year?")
+assert web_calls == ["soybean MSP 2026-27"], web_calls
+assert res["answer"].startswith("Soybean MSP for 2026-27 is Rs. 5,708"), res["answer"]
+assert res["web_sources"] == [{"title": WEB_PAGE[0]["title"], "url": "https://www.pib.gov.in/x"}]
+assert res["ungrounded_numbers"] == [] and res["found_in_documents"] == "partly"
+assert "Start with the \"FOUND:\" line." in calls[1][1][-1]["content"]
+assert "current crop year is" in calls[1][1][0]["content"]
+print("FOUND: partly -> web search, answer from a government site: ok")
+
+# Found in the documents: no web search, and the FOUND line is hidden
+def found_yes(model, messages, max_tokens):
+    return "LANGUAGE: English\nQUERY: PM-KISAN helpline" if is_rewrite(messages) else "FOUND: yes\n\nCall 155261."
+r._complete = found_yes
+web_calls.clear()
+res = r.answer_question("PM-KISAN helpline?")
+assert res["answer"] == "Call 155261." and web_calls == [] and res["web_sources"] == []
+print("FOUND: yes -> no web search: ok")
+
+# Web search finds nothing: the documents' answer is kept
+r._web_results = lambda query: web_calls.append(query) or []
+def found_no(model, messages, max_tokens):
+    return "LANGUAGE: English\nQUERY: garlic MSP" if is_rewrite(messages) else "FOUND: no\n\nGarlic has no MSP in the documents."
+r._complete = found_no
+res = r.answer_question("garlic MSP?")
+assert res["answer"] == "Garlic has no MSP in the documents." and res["web_sources"] == [] and web_calls
+print("no web results -> documents' answer: ok")
+
+# A number in the web answer that isn't on the page is caught
+r._web_results = fake_web
+def web_invents(model, messages, max_tokens):
+    if is_rewrite(messages):
+        return "LANGUAGE: English\nQUERY: soybean MSP 2026-27"
+    if "not in the context" in messages[-1]["content"]:
+        return "Soybean MSP 2026-27 is Rs. 5,708 per quintal (pib.gov.in)."
+    if "Web results:" in messages[-1]["content"]:
+        return "Soybean MSP 2026-27 is Rs. 7,500 per quintal (pib.gov.in)."
+    return "FOUND: no\n\nNot in the documents."
+r._complete = web_invents
+res = r.answer_question("soybean MSP this year?")
+assert "5,708" in res["answer"] and "7,500" not in res["answer"] and res["ungrounded_numbers"] == []
+print("invented number in a web answer is corrected: ok")
+
+# Backup model when the main model's free limit is used up
+import httpx
+from openai import RateLimitError
+used = []
+def limited(model, messages, max_tokens, retries=2):
+    used.append(model)
+    assert retries == (0 if model == r.GROQ_MODEL else 2)  # no waiting before switching
+    if model == r.GROQ_MODEL:
+        raise RateLimitError("tokens per day", response=httpx.Response(429, request=httpx.Request("POST", "http://x")), body=None)
+    return "ok from backup"
+r._create = limited
+assert _real_complete(r.GROQ_MODEL, [], 10) == "ok from backup" and used == [r.GROQ_MODEL, r.GROQ_BACKUP_MODEL]
+print("backup model on rate limit: ok")
 
 # --- API layer
 import app as appmod
