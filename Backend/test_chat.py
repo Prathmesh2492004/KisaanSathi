@@ -45,6 +45,9 @@ assert r.strip_verify_tags("- Wheat – Rs 2,425 per quintal (MSP 2025‑26) –
 assert r.strip_verify_tags("MSP **Rs. 4,892 प्रति क्विंटल** है [VERIFY 2025‑26]। कृपया") == "MSP **Rs. 4,892 प्रति क्विंटल** है। कृपया"
 assert r.strip_verify_tags("Helpline 155261 [verify active] (call 9-6)") == "Helpline 155261 (call 9-6)"
 assert r.strip_verify_tags("Certificate ([VERIFY]) needed") == "Certificate needed"
+assert r.strip_verify_tags("क्षेत्र – **[VERIFY]**  \n- next") == "क्षेत्र  \n- next"
+assert r.strip_verify_tags("1800-200-7710 **[VERIFY status]** check") == "1800-200-7710 check"
+assert r.strip_verify_tags("**Rs 4,892** [VERIFY]") == "**Rs 4,892**"
 assert r.strip_verify_tags("No tags here – keep 7-10 days") == "No tags here – keep 7-10 days"
 print("strip_verify_tags: ok")
 
@@ -63,6 +66,8 @@ assert "chana" in r.expand_crop_names("MSP for chickpeas") and r.expand_crop_nam
 assert r.detect_language("सोयाबीन का MSP कितना है?") == "Hindi"
 assert r.detect_language("पीक विमा कसा मिळवायचा?") == "Marathi"
 assert r.detect_language("What is MSP?") == "English"
+for q in ["सोयाबीन का MSP कितना है?", "soybean MSP price", "सोयाबीनचा हमीभाव किती?"]:
+    assert "4,892" in r.retrieve_context(q)[0], q  # price line found even without a rewrite
 print("crop synonyms and language detection: ok")
 
 calls = []

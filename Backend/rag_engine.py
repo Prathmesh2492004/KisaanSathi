@@ -182,15 +182,24 @@ _CROP_SYNONYMS = {
 }
 
 
+# Marathi/Hindi attach case endings to the noun: सोयाबीनचा, ज्वारीचे, सोयाबीन का.
+_SUFFIXES = r"(?:चा|ची|चे|च्या|ला|ना|ने|त|ात|ाचा|ाची|ाचे|ाच्या|ाला|ात|ों|ो)?"
+
+
 def expand_crop_names(query):
     """Add the documents' crop names when the query uses another name."""
     lowered = f" {query.lower()} "
     extra = [
         canonical
         for canonical, names in _CROP_SYNONYMS.items()
-        if any(re.search(rf"(?<![\w]){re.escape(n)}(?![\w])", lowered) for n in names)
+        if any(re.search(rf"(?<![\w]){re.escape(n)}{_SUFFIXES}(?![\w])", lowered) for n in names)
     ]
     return " ".join([query, *extra])
+
+
+_PRICE_WORDS_RE = re.compile(
+    r"\b(?:msp|price|prices|rate|rates|support price)\b|हमीभाव|भाव|दाम|कीमत|किंमत|दर", re.IGNORECASE
+)
 
 
 def keyword_search(query, n, k1=1.5, b=0.75):
@@ -199,6 +208,10 @@ def keyword_search(query, n, k1=1.5, b=0.75):
     total = len(_CHUNK_IDS)
     scored = []
     terms = _tokens(expand_crop_names(query))
+    # "MSP" is in every chunk of the MSP file, so on its own it doesn't find
+    # the line with the amount. Prices are written "Rs. X per quintal".
+    if _PRICE_WORDS_RE.search(query) and "quintal" not in terms:
+        terms.append("quintal")
     for idx, tf in enumerate(_CHUNK_TF):
         score = 0.0
         for term in terms:
@@ -376,7 +389,10 @@ def ungrounded_numbers(answer, allowed_text):
 # The scheme files mark figures that need checking with "[VERIFY]" or
 # "[VERIFY 2025-26]". The model is asked to say "please confirm" instead of
 # copying the tag, but doesn't always, so the tags are removed here.
-_VERIFY_TAG_RE = re.compile(r"[ \t]*(?:[–—-][ \t]*)?\[\s*VERIFY[^\]\n]*\]", re.IGNORECASE)
+# The tag may be wrapped in bold/italics (**[VERIFY]**): the markers go too.
+_VERIFY_TAG_RE = re.compile(
+    r"[ \t]*(?:[–—-][ \t]*)?(\*{1,2}|_)?\[\s*VERIFY[^\]\n]*\](?(1)\1)", re.IGNORECASE
+)
 _EMPTY_BRACKETS_RE = re.compile(r"[ \t]*\(\s*\)")
 _INNER_SPACES_RE = re.compile(r"(?<=\S)[ \t]{2,}(?=\S)")
 
