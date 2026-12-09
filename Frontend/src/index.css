@@ -1059,6 +1059,15 @@ input[aria-invalid="true"] {
   margin-top: 4px;
 }
 
+.msg-bubble li > ul,
+.msg-bubble li > ol {
+  margin-top: 4px;
+}
+
+.msg-bubble ol > li + li {
+  margin-top: 8px;
+}
+
 .msg-heading {
   font-weight: 600;
 }
