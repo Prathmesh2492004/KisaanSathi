@@ -13,6 +13,7 @@ Usage:
 """
 
 import os
+import sys
 
 # rag_engine creates the Groq client on import; retrieval doesn't call it.
 os.environ.setdefault("GROQ_API_KEY", "not-needed-for-retrieval")
@@ -58,7 +59,12 @@ def evaluate(name, retrieve):
 if __name__ == "__main__":
     n = rag_engine.VECTOR_K + rag_engine.KEYWORD_K
     evaluate(f"Embedding only, top {n}", lambda q: rag_engine.vector_search(q, n))
-    evaluate(
+    hybrid = evaluate(
         f"Hybrid ({rag_engine.VECTOR_K} embedding + {rag_engine.KEYWORD_K} keyword)",
         rag_engine.retrieve_ids,
     )
+    # Quality gate for CI: fail if the search used by the app finds fewer facts than this.
+    minimum = int(os.getenv("MIN_HYBRID_HITS", "0"))
+    if hybrid < minimum:
+        print(f"FAIL: hybrid search found {hybrid}, the minimum is {minimum}")
+        sys.exit(1)

@@ -1,5 +1,7 @@
 # KisaanSathi
 
+[![CI](https://github.com/Prathmesh2492004/KisaanSathi/actions/workflows/ci.yml/badge.svg)](https://github.com/Prathmesh2492004/KisaanSathi/actions/workflows/ci.yml)
+
 **A farmer-first platform that tells you which government schemes you actually qualify for, not just what exists.**
 
 Indian farmers can apply for dozens of central and Maharashtra state schemes, but finding out which ones apply to *them* means reading long official documents full of exclusions and conditions. KisaanSathi does two things:
@@ -118,11 +120,15 @@ Re-run `python ingest.py` whenever you add or edit a file in `schemes/`. `python
 ### Offline tests
 
 ```bash
+python test_eligibility.py  # eligibility engine: every rule file loads, land/age limits, exclusions, PM-KISAN dependency, state
 python test_chat.py         # chat pipeline with a stubbed model: history, language, number check, [VERIFY] tags, web fallback, backup model, rate limits, API validation
 python test_web_search.py   # web search with a stubbed search engine: government sites only, table parsing, passage picking, cache, hourly cap
 ```
 
-Neither needs a Groq key or the internet.
+None of them needs a Groq key or the internet.
+
+**CI** (GitHub Actions) runs on every push: it builds the vector store, runs the three test files, and fails if
+hybrid retrieval drops below 17 / 18 on the evaluation set. It also lints and builds the frontend.
 
 ### 2. Frontend
 
@@ -155,6 +161,7 @@ Backend/
   inspect_db.py          Inspect the vector store
   eval_retrieval.py      Retrieval quality check (18 questions, offline)
   eval_answers.py        Answer quality check with the real model (7 conversations)
+  test_eligibility.py    Eligibility engine tests (offline)
   test_chat.py           Chat pipeline tests with a stubbed model (offline)
   test_web_search.py     Web search tests with a stubbed search engine (offline)
   schemes/               Source documents for the chat (21)
@@ -187,6 +194,8 @@ DEPLOY.md                Deployment guide
 ## Known gaps
 
 - Some figures in `schemes/` are a year behind (e.g. soybean MSP is listed as Rs 4,892 for 2025-26; the official 2025-26 figure is Rs 5,328). The web search finds newer figures when a farmer asks about "this year", but the documents themselves should be updated.
+- The rule files mark schemes that need a land-holding farmer family (`must_be_landholding_farmer_family`), but
+  the engine doesn't check that field yet; land type is only checked where a scheme lists allowed farmer types.
 - Some government sites (e.g. pmkisan.gov.in) have incomplete certificate chains. Certificate checks stay on, so only their search summary is used.
 
 ## Adding a scheme

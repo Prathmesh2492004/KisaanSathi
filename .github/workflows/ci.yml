@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # same as the Dockerfile
+          cache: pip
+          cache-dependency-path: Backend/requirements.txt
+      - name: Cache the embedding model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/chroma
+          key: chroma-onnx-all-MiniLM-L6-v2
+      - run: pip install -r requirements.txt
+      - name: Build the vector store
+        run: |
+          python fetch_model.py
+          python ingest.py
+      - name: Eligibility engine
+        run: python test_eligibility.py
+      - name: Government-only web search
+        run: python test_web_search.py
+      - name: Chat pipeline (Groq stubbed, no key needed)
+        run: python test_chat.py
+      - name: Retrieval quality gate
+        env:
+          MIN_HYBRID_HITS: "17"   # of 18 questions; fails if a change makes search worse
+        run: python eval_retrieval.py
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
