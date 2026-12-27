@@ -16,6 +16,20 @@ Indian farmers can apply for dozens of central and Maharashtra state schemes, bu
 
 The API runs on Render's free plan, which sleeps after 15 minutes without traffic: the first question after a pause can take about a minute while it wakes up.
 
+## Screenshots
+
+**Eligibility results.** Each scheme shows its benefit and the documents to bring.
+
+![Eligibility results: 6 of 12 schemes](docs/images/eligible.jpg)
+
+| Every "not eligible" gives the exact reason | Ask Sahayak answering in Marathi |
+|---|---|
+| ![Not eligible, with reasons](docs/images/not-eligible.jpg) | ![Chat answer in Marathi](docs/images/ask.jpg) |
+
+| Home page | A short 4-step form |
+|---|---|
+| ![Home page](docs/images/home.jpg) | ![Eligibility form](docs/images/form.jpg) |
+
 ## How it works
 
 ```mermaid
