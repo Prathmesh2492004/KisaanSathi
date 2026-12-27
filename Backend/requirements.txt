@@ -5,3 +5,5 @@ chromadb
 openai
 pydantic
 ddgs
+# chromadb 1.5.9 does not work with tokenizers 1.x (enable_truncation was removed)
+tokenizers<1.0
